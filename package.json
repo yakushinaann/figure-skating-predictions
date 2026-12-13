@@ -11,6 +11,7 @@
   "dependencies": {
     "@mantine/core": "9.8.1",
     "@mantine/hooks": "9.8.1",
+    "@supabase/supabase-js": "^2.120.0",
     "cheerio": "^1.1.2",
     "pdfjs-dist": "^5.4.149",
     "react": "^19.1.1",

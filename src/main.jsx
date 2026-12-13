@@ -1,6 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { disciplines } from './events';
+import { supabase } from './supabase';
+import { isAuthRetryableFetchError } from '@supabase/supabase-js';
 import { Accordion, Alert, Badge, Button, Card, MantineProvider, NativeSelect, SegmentedControl, TextInput, createTheme } from '@mantine/core';
 import '@mantine/core/styles.css';
 import './style.css';
@@ -23,25 +25,16 @@ const recordOptions = [
   { value: 'sb', label: 'SB' },
   { value: 'pb', label: 'PB' },
 ];
-const mockSessionKey = 'isu-mock-session';
-const demoEmail = 'fan@example.test';
-const demoPassword = 'SkateDemo2026';
-
-function readMockSession() {
-  try {
-    return localStorage.getItem(mockSessionKey) === '1';
-  } catch {
-    return false;
-  }
-}
-
-function Login({ onLogin }) {
+function Login({ sessionNotice }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [errors, setErrors] = useState({});
 
-  function submit(event) {
+  const [submitting, setSubmitting] = useState(false);
+
+  async function submit(event) {
     event.preventDefault();
+    if (submitting) return;
     const address = email.trim();
     const nextErrors = {};
     if (!address) nextErrors.email = 'Введите электронную почту.';
@@ -51,37 +44,42 @@ function Login({ onLogin }) {
       setErrors(nextErrors);
       return;
     }
-    if (address.toLowerCase() !== demoEmail || password !== demoPassword) {
-      setErrors({ form: 'Email или пароль не совпадают с учебными данными.' });
-      setPassword('');
-      return;
-    }
+    setSubmitting(true);
+    setErrors({});
     try {
-      localStorage.setItem(mockSessionKey, '1');
-    } catch {
-      setErrors({ form: 'Не удалось сохранить отметку демовхода в браузере.' });
-      return;
+      const { error } = await supabase.auth.signInWithPassword({ email: address, password });
+      if (error) throw error;
+    } catch (error) {
+      if (error.code === 'invalid_credentials') {
+        setPassword('');
+        setErrors({ form: 'Неверная электронная почта или пароль.' });
+      } else if (isAuthRetryableFetchError(error)) {
+        setErrors({ form: 'Не удалось связаться с Supabase. Проверьте подключение и повторите вход.' });
+      } else {
+        setErrors({ form: 'Не удалось войти. Попробуйте ещё раз.' });
+      }
+    } finally {
+      setSubmitting(false);
     }
-    onLogin();
   }
 
   return (
     <main className="login-page">
       <h1>Вход в приложение</h1>
       <Card component="form" className="login-form" withBorder onSubmit={submit} noValidate>
-        <p className="meta">Учебные данные для демовхода<br />{demoEmail} / {demoPassword}</p>
-        <TextInput label="Электронная почта" name="email" type="email" required value={email}
+        {sessionNotice && !errors.form && <Alert className="notice" data-tone="error" role="alert">{sessionNotice}</Alert>}
+        <TextInput label="Электронная почта" name="email" type="email" autoComplete="username" required disabled={submitting} value={email}
           error={errors.email} onChange={event => {
             setEmail(event.currentTarget.value);
             setErrors(previous => ({ ...previous, email: undefined, form: undefined }));
           }} />
-        <TextInput label="Пароль" name="password" type="password" required value={password}
+        <TextInput label="Пароль" name="password" type="password" autoComplete="current-password" required disabled={submitting} value={password}
           error={errors.password} onChange={event => {
             setPassword(event.currentTarget.value);
             setErrors(previous => ({ ...previous, password: undefined, form: undefined }));
           }} />
         {errors.form && <Alert className="notice" data-tone="error" role="alert">{errors.form}</Alert>}
-        <Button type="submit" fullWidth className="save-button">Войти</Button>
+        <Button type="submit" fullWidth className="save-button" disabled={submitting}>{submitting ? 'Входим…' : 'Войти'}</Button>
       </Card>
     </main>
   );
@@ -92,42 +90,20 @@ function sameValues(first, second) {
     second.every((value, index) => first[index] === value);
 }
 
-function readPrediction(storageKey, recordsKey) {
-  let names = empty;
-  try {
-    const value = JSON.parse(localStorage.getItem(storageKey));
-    if (Array.isArray(value) && value.length === 3 && value.every(name => typeof name === 'string')) {
-      names = value;
-    }
-  } catch {
-    return { names, records: defaultRecords };
-  }
-
-  try {
-    const versions = JSON.parse(localStorage.getItem(recordsKey));
-    const match = Array.isArray(versions) && versions.find(version => sameValues(version?.names, names));
-    const records = match?.records;
-    if (Array.isArray(records) && records.length === 3 &&
-      records.every(code => recordOptions.some(option => option.value === code))) {
-      return { names, records };
-    }
-  } catch {
-    // A corrupt record entry must not hide the saved names.
-  }
-  return { names, records: defaultRecords };
-}
-
 function samePrediction(first, second) {
   return sameValues(first.names, second.names) && sameValues(first.records, second.records);
 }
 
 const participantKey = name => name.normalize('NFC').toLowerCase().replace(/\s+/g, ' ').trim();
 
-function Prediction({ storageKey, title, athletes, closed, isClosed, recordsEnabled, verified, onDirtyChange }) {
-  const recordsKey = storageKey.replace('isu-predictions:', 'isu-prediction-records:');
-  const [saved, setSaved] = useState(() => readPrediction(storageKey, recordsKey));
+function Prediction({ predictionKey, row, initial, title, athletes, closed, isClosed, recordsEnabled, verified, onDirtyChange }) {
+  const [saved, setSaved] = useState(initial ?? { names: empty, records: defaultRecords });
   const [draft, setDraft] = useState(saved);
   const [error, setError] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const pendingSave = useRef(null);
+  useLayoutEffect(() => () => pendingSave.current?.abort(), []);
+
   const options = athletes?.map(athlete => {
     const spelling = saved.names.find(name => name && participantKey(name) === participantKey(athlete.name));
     return { ...athlete, name: spelling ?? athlete.name };
@@ -141,25 +117,38 @@ function Prediction({ storageKey, title, athletes, closed, isClosed, recordsEnab
 
   function changeDraft(next) {
     setDraft(next);
-    onDirtyChange(storageKey, !samePrediction(next, saved));
+    onDirtyChange(predictionKey, !samePrediction(next, saved));
     setError(false);
   }
 
-  function save(event) {
+  async function save(event) {
     event.preventDefault();
-    if (isClosed() || !canSave || unchanged) return;
+    if (isClosed() || !canSave || unchanged || pendingSave.current) return;
+    const controller = new AbortController();
+    pendingSave.current = controller;
+    setSaving(true);
+    setError(false);
     try {
-      const current = readPrediction(storageKey, recordsKey);
-      const namesChanged = !sameValues(current.names, draft.names);
-      // The name array determines which record version is active.
-      const versions = namesChanged && current.names.some(Boolean) ? [current, draft] : [draft];
-      localStorage.setItem(recordsKey, JSON.stringify(versions));
-      if (namesChanged) localStorage.setItem(storageKey, JSON.stringify(draft.names));
-      setSaved(draft);
-      onDirtyChange(storageKey, false);
-      setError(false);
+      const records = recordsEnabled ? draft.records : defaultRecords;
+      const { data, error } = await supabase.from('predictions')
+        .upsert({ ...row, names: draft.names, records }, {
+          onConflict: 'user_id,event_id,category_id,discipline,section',
+        })
+        .select('names,records')
+        .single()
+        .abortSignal(controller.signal);
+      if (controller.signal.aborted) return;
+      if (error || !data) throw error ?? new Error('Prediction was not confirmed');
+      setSaved(data);
+      setDraft(data);
+      onDirtyChange(predictionKey, false);
     } catch {
-      setError(true);
+      if (!controller.signal.aborted) setError(true);
+    } finally {
+      if (!controller.signal.aborted) {
+        pendingSave.current = null;
+        setSaving(false);
+      }
     }
   }
 
@@ -167,7 +156,7 @@ function Prediction({ storageKey, title, athletes, closed, isClosed, recordsEnab
   const badge = !unchanged ? 'Не сохранено' : removed.length ? 'Нужна замена' : hasSavedNames ? 'Сохранено' : '';
 
   return (
-    <Accordion.Item value={storageKey} className="prediction">
+    <Accordion.Item value={predictionKey} className="prediction">
       <Accordion.Control>
         {title}
         {badge && (
@@ -179,7 +168,7 @@ function Prediction({ storageKey, title, athletes, closed, isClosed, recordsEnab
       <Accordion.Panel>
         <form onSubmit={save}>
           {removed.length > 0 && <Alert className="notice" data-tone="warning" role="note">Выберите замену. В актуальной заявке отсутствуют: {removed.join(', ')}.</Alert>}
-          <fieldset disabled={!editable}>
+          <fieldset disabled={!editable || saving}>
             {draft.names.map((name, index) => (
               <div className="podium-place" key={index}>
                 <NativeSelect
@@ -207,7 +196,7 @@ function Prediction({ storageKey, title, athletes, closed, isClosed, recordsEnab
                   aria-label={`Рекорд, ${index + 1}-е место`}
                   data={recordOptions}
                   value={draft.records[index]}
-                  disabled={!editable || !name || !isCurrent(name)}
+                  disabled={!editable || saving || !name || !isCurrent(name)}
                   withItemsBorders={false}
                   onChange={record => {
                     changeDraft({
@@ -219,12 +208,59 @@ function Prediction({ storageKey, title, athletes, closed, isClosed, recordsEnab
               </div>
             ))}
             {editable && draft.names.includes('') && <p className="meta">Выберите трёх разных фигуристов.</p>}
-            {!closed && <Button type="submit" fullWidth className="save-button" disabled={!canSave || unchanged}>Сохранить</Button>}
+            {!closed && <Button type="submit" fullWidth className="save-button" disabled={!canSave || unchanged || saving}>{saving ? 'Сохраняем…' : error ? 'Повторить сохранение' : 'Сохранить'}</Button>}
           </fieldset>
-          {error && <Alert className="notice" data-tone="error" role="alert">Не удалось сохранить прогноз в браузере.</Alert>}
+          {error && <Alert className="notice" data-tone="error" role="alert">Не удалось подтвердить сохранение прогноза. Черновик сохранён в форме. Попробуйте ещё раз.</Alert>}
         </form>
       </Accordion.Panel>
     </Accordion.Item>
+  );
+}
+
+function Predictions({ scope, ...formProps }) {
+  const [rows, setRows] = useState(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+
+  useLayoutEffect(() => {
+    const controller = new AbortController();
+
+    async function load() {
+      try {
+        const { data, error } = await supabase.from('predictions')
+          .select('section,names,records')
+          .match(scope)
+          .abortSignal(controller.signal);
+        if (error) throw error;
+        if (!controller.signal.aborted) setRows(data);
+      } catch {
+        if (!controller.signal.aborted) setFailed(true);
+      }
+    }
+
+    // Defer the query until after the current commit, including auth transitions.
+    queueMicrotask(() => {
+      if (!controller.signal.aborted) load();
+    });
+    return () => controller.abort();
+  }, [scope.user_id, scope.event_id, scope.category_id, scope.discipline, attempt]);
+
+  if (failed) return <>
+    <Alert className="notice" data-tone="error" role="alert">Не удалось загрузить прогнозы. Проверьте подключение и повторите запрос.</Alert>
+    <Button variant="default" className="retry" onClick={() => {
+      setFailed(false);
+      setAttempt(previous => previous + 1);
+    }}>Повторить загрузку прогнозов</Button>
+  </>;
+  if (!rows) return <Alert className="notice" data-tone="loading" role="status">Загружаем прогнозы…</Alert>;
+
+  return (
+    <Accordion multiple keepMounted variant="separated">
+      {sections.map(([id, title]) => (
+        <Prediction key={id} predictionKey={id} title={title} row={{ ...scope, section: id }}
+          initial={rows.find(row => row.section === id)} {...formProps} />
+      ))}
+    </Accordion>
   );
 }
 
@@ -239,21 +275,11 @@ const eventDates = event => event.start === event.end ? formatDate(event.start)
 const todayInMoscow = clock => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Moscow' }).format(clock);
 
 function App() {
-  const [signedIn, setSignedIn] = useState(readMockSession);
-  const [logoutError, setLogoutError] = useState(false);
+  const [auth, setAuth] = useState({ session: undefined, generation: 0 });
+  const [sessionNotice, setSessionNotice] = useState('');
   const [catalog, setCatalog] = useState(null);
   const [catalogFailed, setCatalogFailed] = useState(false);
-  const [source, setSource] = useState('isu');
-  const [selected, setSelected] = useState(null);
-  const [detail, setDetail] = useState(null);
-  const [group, setGroup] = useState(null);
-  const [discipline, setDiscipline] = useState('men');
-  const [dirtyKeys, setDirtyKeys] = useState({});
-  const [clock, setClock] = useState(Date.now);
-  const today = todayInMoscow(clock);
-  const selectedId = selected?.id;
-  const activeDetailRequest = useRef(null);
-  const hasChanges = Object.values(dirtyKeys).some(Boolean);
+  const { session, generation } = auth;
 
   async function loadCatalog(force = false) {
     try {
@@ -265,6 +291,74 @@ function App() {
       setCatalogFailed(true);
     }
   }
+
+  useEffect(() => { loadCatalog(); }, []);
+  useEffect(() => {
+    if (!supabase) return;
+    let active = true;
+    let receivedAuthChange = false;
+    function updateSession(session) {
+      setAuth(previous => ({
+        session,
+        generation: previous.session?.user.id === session?.user.id
+          ? previous.generation : previous.generation + 1,
+      }));
+    }
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, nextSession) => {
+      if (!active || event === 'INITIAL_SESSION') return;
+      receivedAuthChange = true;
+      updateSession(nextSession);
+      setSessionNotice('');
+    });
+
+    async function restoreSession() {
+      try {
+        const { data, error } = await supabase.auth.getSession();
+        if (error) throw error;
+        if (active && !receivedAuthChange) updateSession(data.session);
+      } catch {
+        if (!active || receivedAuthChange) return;
+        setSessionNotice('Не удалось восстановить сессию. Проверьте подключение и войдите снова.');
+        updateSession(null);
+      }
+    }
+
+    restoreSession();
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, []);
+  if (!supabase || session === undefined) {
+    return (
+      <main className="login-page">
+        <h1>Вход в приложение</h1>
+        {supabase
+          ? <Alert className="notice" data-tone="loading" role="status">Восстанавливаем сессию…</Alert>
+          : <Alert className="notice" data-tone="error" role="alert">Проверьте настройки Supabase и перезапустите приложение.</Alert>}
+      </main>
+    );
+  }
+  if (!session) return <Login sessionNotice={sessionNotice} />;
+
+  return <AccountWorkspace key={generation} userId={session.user.id}
+    catalog={catalog} catalogFailed={catalogFailed} loadCatalog={loadCatalog} />;
+}
+
+function AccountWorkspace({ userId, catalog, catalogFailed, loadCatalog }) {
+  const [logoutError, setLogoutError] = useState('');
+  const [signingOut, setSigningOut] = useState(false);
+  const [source, setSource] = useState('isu');
+  const [selected, setSelected] = useState(null);
+  const [detail, setDetail] = useState(null);
+  const [group, setGroup] = useState(null);
+  const [discipline, setDiscipline] = useState('men');
+  const [dirtyKeys, setDirtyKeys] = useState({});
+  const [clock, setClock] = useState(Date.now);
+  const today = todayInMoscow(clock);
+  const selectedId = selected?.id;
+  const activeDetailRequest = useRef(null);
+  const hasChanges = Object.values(dirtyKeys).some(Boolean);
 
   async function loadDetail(id, force = false) {
     activeDetailRequest.current?.abort();
@@ -283,7 +377,6 @@ function App() {
     }
   }
 
-  useEffect(() => { loadCatalog(); }, []);
   useEffect(() => {
     const timer = window.setInterval(() => setClock(Date.now()), 15000);
     return () => window.clearInterval(timer);
@@ -313,21 +406,19 @@ function App() {
     action();
   }
 
-  function logout() {
-    if (!canLeavePrediction()) return;
+  async function logout() {
+    if (signingOut || !canLeavePrediction()) return;
+    setSigningOut(true);
+    setLogoutError('');
     try {
-      localStorage.removeItem(mockSessionKey);
+      const { error } = await supabase.auth.signOut({ scope: 'local' });
+      if (error) throw error;
     } catch {
-      setLogoutError(true);
-      return;
+      setLogoutError('Не удалось завершить выход через Supabase. Проверьте подключение.');
+    } finally {
+      setSigningOut(false);
     }
-    setLogoutError(false);
-    setDirtyKeys({});
-    setSelected(null);
-    setSignedIn(false);
   }
-
-  if (!signedIn) return <Login onLogin={() => setSignedIn(true)} />;
 
   const competition = selected ? detail?.event ?? selected : null;
   const activeGroup = group ?? (detail?.groups?.[competition?.defaultGroup] ? competition.defaultGroup
@@ -373,10 +464,10 @@ function App() {
     <main className={selected ? 'forecast-page' : 'events-page'}>
       <div className="page-actions">
         {selected && <Button variant="subtle" className="back" onClick={() => navigate(() => setSelected(null))}>← Назад</Button>}
-        <Button variant="subtle" className="logout" onClick={logout}>Выйти</Button>
+        <Button variant="subtle" className="logout" onClick={logout} disabled={signingOut}>{signingOut ? 'Выходим…' : 'Выйти'}</Button>
       </div>
       <h1>{competition?.title ?? 'Соревнования по фигурному катанию'}</h1>
-      {logoutError && <Alert className="notice" data-tone="error" role="alert">Не удалось удалить отметку демовхода. Попробуйте выйти ещё раз.</Alert>}
+      {logoutError && <Alert className="notice" data-tone="error" role="alert">{logoutError}</Alert>}
       {competition ? <>
         <p className="meta">{[competition.city, eventDates(competition)].filter(Boolean).join(' · ')}</p>
         {availableGroups.length > 1 && (
@@ -387,13 +478,13 @@ function App() {
             data={availableGroups.map(value => ({ value, label: groupLabel(value) }))}
             onChange={event => {
               const value = event.currentTarget.value;
-              navigate(() => setGroup(value));
+              if (value !== activeGroup) navigate(() => setGroup(value));
             }}
           />
         )}
         <SegmentedControl className="switch" fullWidth aria-label="Дисциплина" value={discipline}
           data={Object.entries(disciplines).map(([value, label]) => ({ value, label }))}
-          onChange={value => navigate(() => setDiscipline(value))} />
+          onChange={value => { if (value !== discipline) navigate(() => setDiscipline(value)); }} />
         {closed && <p className="meta">{competition.cancelled ? 'Соревнование отменено.' : 'Прогнозы доступны для просмотра.'}</p>}
         {listStatus && <Alert className="notice" data-tone={detail ? 'warning' : 'loading'} role="status">{listStatus}</Alert>}
         {detail && (detail.status !== 'current' || roster?.status === 'stale') && (
@@ -407,18 +498,13 @@ function App() {
           </p>
         )}
         {roster?.athletes && roster.athletes.length < 3 && <Alert className="notice" data-tone="warning" role="status">В заявке меньше трёх участников.</Alert>}
-        <Accordion multiple keepMounted key={activeGroup + discipline} variant="separated">
-          {sections.map(([id, title]) => {
-            const eventKey = activeGroup === 'senior' && ['finlandia', 'nhk'].includes(selectedId)
-              ? selectedId : selectedId + '~' + activeGroup;
-            const key = ['isu-predictions', eventKey, discipline, id].join(':');
-            return <Prediction key={key} storageKey={key} title={title} athletes={roster?.athletes} closed={closed}
-              isClosed={() => competition.cancelled || (competition.startAt
-                ? Date.parse(competition.startAt) <= Date.now() : competition.start <= todayInMoscow(Date.now()))}
-              recordsEnabled={competition.source === 'isu'} verified={['current', 'preliminary'].includes(roster?.status)}
-              onDirtyChange={(id, dirty) => setDirtyKeys(previous => ({ ...previous, [id]: dirty }))} />;
-          })}
-        </Accordion>
+        {activeGroup && <Predictions key={JSON.stringify([selectedId, activeGroup, discipline])}
+          scope={{ user_id: userId, event_id: selectedId, category_id: activeGroup, discipline }}
+          athletes={roster?.athletes} closed={closed}
+          isClosed={() => competition.cancelled || (competition.startAt
+            ? Date.parse(competition.startAt) <= Date.now() : competition.start <= todayInMoscow(Date.now()))}
+          recordsEnabled={competition.source === 'isu'} verified={['current', 'preliminary'].includes(roster?.status)}
+          onDirtyChange={(id, dirty) => setDirtyKeys(previous => ({ ...previous, [id]: dirty }))} />}
       </> : <>
         <SegmentedControl className="switch" fullWidth aria-label="Раздел соревнований" value={source}
           data={[{ value: 'isu', label: 'Международные' }, { value: 'ru', label: 'Российские' }]}
