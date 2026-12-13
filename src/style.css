@@ -95,11 +95,11 @@ main .switch { margin-bottom: 12px; background: var(--surface); border-radius: 9
   font-weight: 700;
 }
 .switch input:checked + label { color: var(--on-selected); }
-main .prediction { background: var(--surface); border: 1px solid var(--divider); border-radius: 16px; }
+main :is(.prediction, .archive) { background: var(--surface); border: 1px solid var(--divider); border-radius: 16px; }
 main .prediction + .prediction { margin-top: 12px; }
-.prediction .mantine-Accordion-control { min-height: 44px; padding: 0 16px; }
-.prediction .mantine-Accordion-label { padding-block: 12px; font-weight: 700; overflow-wrap: anywhere; }
-.prediction .mantine-Accordion-content { padding: 0 16px 16px; }
+:is(.prediction, .archive) .mantine-Accordion-control { min-height: 44px; padding: 0 16px; }
+:is(.prediction, .archive) .mantine-Accordion-label { padding-block: 12px; font-weight: 700; overflow-wrap: anywhere; }
+:is(.prediction, .archive) .mantine-Accordion-content { padding: 0 16px 16px; }
 main .prediction-badge {
   margin-inline-start: 8px;
   text-transform: none;
@@ -184,3 +184,11 @@ main .notice[data-tone="loading"] { background: var(--selected); color: var(--on
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
+
+.catalog-heading {
+  font-size: 20px;
+  line-height: 1.3;
+  margin: 24px 0 12px;
+}
+
+.category-select { margin-bottom: 12px; }

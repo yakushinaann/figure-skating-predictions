@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { disciplines, events } from './events';
+import { disciplines } from './events';
 import { Accordion, Alert, Badge, Button, Card, MantineProvider, NativeSelect, SegmentedControl, TextInput, createTheme } from '@mantine/core';
 import '@mantine/core/styles.css';
 import './style.css';
@@ -121,17 +121,23 @@ function samePrediction(first, second) {
   return sameValues(first.names, second.names) && sameValues(first.records, second.records);
 }
 
-function Prediction({ storageKey, title, athletes, onDirtyChange }) {
+const participantKey = name => name.normalize('NFC').toLowerCase().replace(/\s+/g, ' ').trim();
+
+function Prediction({ storageKey, title, athletes, closed, isClosed, recordsEnabled, verified, onDirtyChange }) {
   const recordsKey = storageKey.replace('isu-predictions:', 'isu-prediction-records:');
   const [saved, setSaved] = useState(() => readPrediction(storageKey, recordsKey));
   const [draft, setDraft] = useState(saved);
   const [error, setError] = useState(false);
-  const isCurrent = name => athletes?.some(athlete => athlete.name === name);
-  const editable = athletes?.length >= 3;
-  const canSave = editable && draft.names.every(isCurrent) && new Set(draft.names).size === 3;
+  const options = athletes?.map(athlete => {
+    const spelling = saved.names.find(name => name && participantKey(name) === participantKey(athlete.name));
+    return { ...athlete, name: spelling ?? athlete.name };
+  });
+  const isCurrent = name => options?.some(athlete => athlete.name === name);
+  const editable = !closed && options?.length >= 3;
+  const canSave = editable && draft.names.every(isCurrent) && new Set(draft.names.map(participantKey)).size === 3;
   const unchanged = samePrediction(draft, saved);
   const hasSavedNames = saved.names.some(Boolean);
-  const removed = athletes ? saved.names.filter(name => name && !isCurrent(name)) : [];
+  const removed = !closed && verified && athletes ? saved.names.filter(name => name && !isCurrent(name)) : [];
 
   function changeDraft(next) {
     setDraft(next);
@@ -141,7 +147,7 @@ function Prediction({ storageKey, title, athletes, onDirtyChange }) {
 
   function save(event) {
     event.preventDefault();
-    if (!canSave || unchanged) return;
+    if (isClosed() || !canSave || unchanged) return;
     try {
       const current = readPrediction(storageKey, recordsKey);
       const namesChanged = !sameValues(current.names, draft.names);
@@ -189,14 +195,14 @@ function Prediction({ storageKey, title, athletes, onDirtyChange }) {
                   }}
                 >
                   <option value="">Выберите фигуриста</option>
-                  {name && !isCurrent(name) && <option value={name} disabled>{name}{athletes ? ' — вне заявки' : ''}</option>}
-                  {athletes?.map(athlete => (
+                  {name && !isCurrent(name) && <option value={name} disabled>{name}{removed.includes(name) ? ' — вне заявки' : ''}</option>}
+                  {options?.map(athlete => (
                     <option key={athlete.name} value={athlete.name} disabled={draft.names.some((value, position) => position !== index && value === athlete.name)}>
-                      {athlete.name} ({athlete.country})
+                      {athlete.name}{athlete.country ? ` (${athlete.country})` : ''}
                     </option>
                   ))}
                 </NativeSelect>
-                <SegmentedControl
+                {recordsEnabled && <SegmentedControl
                   className="record-options"
                   aria-label={`Рекорд, ${index + 1}-е место`}
                   data={recordOptions}
@@ -209,11 +215,11 @@ function Prediction({ storageKey, title, athletes, onDirtyChange }) {
                       records: draft.records.map((value, position) => position === index ? record : value),
                     });
                   }}
-                />
+                />}
               </div>
             ))}
             {editable && draft.names.includes('') && <p className="meta">Выберите трёх разных фигуристов.</p>}
-            <Button type="submit" fullWidth className="save-button" disabled={!canSave || unchanged}>Сохранить</Button>
+            {!closed && <Button type="submit" fullWidth className="save-button" disabled={!canSave || unchanged}>Сохранить</Button>}
           </fieldset>
           {error && <Alert className="notice" data-tone="error" role="alert">Не удалось сохранить прогноз в браузере.</Alert>}
         </form>
@@ -222,22 +228,71 @@ function Prediction({ storageKey, title, athletes, onDirtyChange }) {
   );
 }
 
+const groupLabels = { senior: 'Взрослые', junior: 'Юниоры', ms: 'МС', kms: 'КМС', rank1: '1-й разряд' };
+const groupLabel = value => {
+  const [key, qualifier] = value.split('~');
+  return qualifier ? `${groupLabels[key] ?? key} · ${qualifier}` : groupLabels[key] ?? key;
+};
+const formatDate = date => date.split('-').reverse().join('.');
+const eventDates = event => event.start === event.end ? formatDate(event.start)
+  : formatDate(event.start) + ' – ' + formatDate(event.end);
+const todayInMoscow = clock => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Moscow' }).format(clock);
+
 function App() {
   const [signedIn, setSignedIn] = useState(readMockSession);
   const [logoutError, setLogoutError] = useState(false);
-  const [entries, setEntries] = useState({ status: 'loading' });
+  const [catalog, setCatalog] = useState(null);
+  const [catalogFailed, setCatalogFailed] = useState(false);
+  const [source, setSource] = useState('isu');
   const [selected, setSelected] = useState(null);
+  const [detail, setDetail] = useState(null);
+  const [group, setGroup] = useState(null);
   const [discipline, setDiscipline] = useState('men');
   const [dirtyKeys, setDirtyKeys] = useState({});
+  const [clock, setClock] = useState(Date.now);
+  const today = todayInMoscow(clock);
+  const selectedId = selected?.id;
+  const activeDetailRequest = useRef(null);
   const hasChanges = Object.values(dirtyKeys).some(Boolean);
 
-  function loadEntries() {
-    setEntries({ status: 'loading' });
-    fetch('/api/entries').then(response => response.json()).then(setEntries)
-      .catch(() => setEntries({ status: 'unavailable' }));
+  async function loadCatalog(force = false) {
+    try {
+      const response = await fetch('/api/entries' + (force ? '?refresh=1' : ''));
+      if (!response.ok) throw new Error('Catalog unavailable');
+      setCatalog(await response.json());
+      setCatalogFailed(false);
+    } catch {
+      setCatalogFailed(true);
+    }
   }
 
-  useEffect(loadEntries, []);
+  async function loadDetail(id, force = false) {
+    activeDetailRequest.current?.abort();
+    const controller = new AbortController();
+    activeDetailRequest.current = controller;
+    try {
+      const query = new URLSearchParams({ event: id, refresh: force ? '1' : '0' });
+      const response = await fetch('/api/entries?' + query, { signal: controller.signal });
+      if (!response.ok) throw new Error('Entries unavailable');
+      const result = await response.json();
+      if (!controller.signal.aborted) setDetail(result);
+    } catch {
+      if (!controller.signal.aborted) {
+        setDetail(previous => ({ event: previous?.event, status: 'unavailable', groups: {} }));
+      }
+    }
+  }
+
+  useEffect(() => { loadCatalog(); }, []);
+  useEffect(() => {
+    const timer = window.setInterval(() => setClock(Date.now()), 15000);
+    return () => window.clearInterval(timer);
+  }, []);
+  useEffect(() => {
+    if (!selectedId) return;
+    loadDetail(selectedId);
+    return () => activeDetailRequest.current?.abort();
+  }, [selectedId]);
   useEffect(() => {
     if (!hasChanges) return;
     function warn(event) {
@@ -274,57 +329,116 @@ function App() {
 
   if (!signedIn) return <Login onLogin={() => setSignedIn(true)} />;
 
-  const competition = entries.events?.[selected?.id];
-  const roster = competition?.entries[discipline];
-  const status = {
-    loading: 'Загружаем официальные заявки ISU…',
-    unpublished: 'Официальные заявки ISU ещё не опубликованы.',
-    unavailable: 'Составы недоступны. Не удалось загрузить официальные заявки ISU.',
-    stale: 'Не удалось обновить заявки ISU. Показана последняя проверенная версия.',
-  }[entries.status];
-  const retryable = entries.status === 'unavailable' || entries.status === 'stale';
+  const competition = selected ? detail?.event ?? selected : null;
+  const activeGroup = group ?? (detail?.groups?.[competition?.defaultGroup] ? competition.defaultGroup
+    : Object.keys(detail?.groups ?? {})[0] ?? competition?.defaultGroup);
+  const availableGroups = Object.keys(detail?.groups ?? {});
+  if (activeGroup && !availableGroups.includes(activeGroup)) availableGroups.unshift(activeGroup);
+  const roster = detail?.groups?.[activeGroup]?.[discipline];
+  const started = event => event.startAt ? Date.parse(event.startAt) <= clock : event.start <= today;
+  const ended = event => event.endAt ? Date.parse(event.endAt) < clock : event.end < today;
+  const closed = competition && (competition.cancelled || started(competition));
+  const sourceState = catalog?.sources?.[source];
+  const catalogStatus = catalogFailed ? 'Не удалось загрузить каталог.' :
+    !catalog ? 'Загружаем официальный календарь…' :
+      sourceState?.status === 'stale' ? 'Не удалось полностью обновить календарь. Показаны доступные проверенные данные.' :
+        sourceState?.status === 'unavailable' ? 'Официальный календарь недоступен.' : '';
+  const listStatus = !detail ? 'Загружаем официальные заявки…' :
+    roster?.status === 'stale' ? 'Не удалось подтвердить обновление. Показана последняя проверенная заявка.' :
+      roster?.status === 'preliminary' ? 'Предварительный список участников.' :
+        roster?.status === 'unavailable' || detail.status === 'unavailable' ? 'Не удалось загрузить или прочитать список участников.' :
+          !roster?.athletes ? 'Список участников ещё не опубликован.' : '';
+  const events = (catalog?.events ?? []).filter(event => event.source === source);
+  const active = events.filter(event => !event.cancelled && !ended(event)).sort((a, b) => a.start.localeCompare(b.start));
+  const archive = events.filter(event => event.cancelled || ended(event)).sort((a, b) => b.end.localeCompare(a.end));
+
+  function open(event) {
+    setDetail(null);
+    setGroup(null);
+    setDiscipline('men');
+    setSelected(event);
+  }
+
+  function cards(values) {
+    return <div className="cards">{values.map(event => (
+      <Card component="button" type="button" withBorder key={event.id} className="card" onClick={() => open(event)}>
+        <strong>{event.title}</strong>
+        <span>{[event.city, eventDates(event), event.cancelled ? 'Отменено' :
+          started(event) && !ended(event) ? 'Идёт' : null].filter(Boolean).join(' · ')}</span>
+      </Card>
+    ))}</div>;
+  }
 
   return (
-    <main className={selected ? "forecast-page" : "events-page"}>
+    <main className={selected ? 'forecast-page' : 'events-page'}>
       <div className="page-actions">
         {selected && <Button variant="subtle" className="back" onClick={() => navigate(() => setSelected(null))}>← Назад</Button>}
         <Button variant="subtle" className="logout" onClick={logout}>Выйти</Button>
       </div>
-      <h1>{selected ? competition?.title || selected.label : 'Прогнозы на Гран-при ISU'}</h1>
+      <h1>{competition?.title ?? 'Соревнования по фигурному катанию'}</h1>
       {logoutError && <Alert className="notice" data-tone="error" role="alert">Не удалось удалить отметку демовхода. Попробуйте выйти ещё раз.</Alert>}
-      {competition && <p className="meta">{competition.city} · {competition.dates}</p>}
-      {selected ? <>
-        <SegmentedControl
-          className="switch"
-          fullWidth
-          aria-label="Дисциплина"
-          value={discipline}
+      {competition ? <>
+        <p className="meta">{[competition.city, eventDates(competition)].filter(Boolean).join(' · ')}</p>
+        {availableGroups.length > 1 && (
+          <NativeSelect
+            className="place category-select"
+            label="Категория"
+            value={activeGroup}
+            data={availableGroups.map(value => ({ value, label: groupLabel(value) }))}
+            onChange={event => {
+              const value = event.currentTarget.value;
+              navigate(() => setGroup(value));
+            }}
+          />
+        )}
+        <SegmentedControl className="switch" fullWidth aria-label="Дисциплина" value={discipline}
           data={Object.entries(disciplines).map(([value, label]) => ({ value, label }))}
-          onChange={value => navigate(() => setDiscipline(value))}
-        />
-        {status && <Alert className="notice" data-tone={entries.status === 'unavailable' ? 'error' : entries.status === 'loading' ? 'loading' : 'warning'} role="status">{status}</Alert>}
-        {retryable && <Button variant="default" className="retry" onClick={loadEntries}>Повторить</Button>}
-        {roster?.version && <p className="meta">Версия ISU · {roster.version}</p>}
-        {roster && roster.athletes.length < 3 && <Alert className="notice" data-tone="warning" role="status">В заявке меньше трёх участников.</Alert>}
-        <Accordion multiple keepMounted key={discipline} variant="separated">
+          onChange={value => navigate(() => setDiscipline(value))} />
+        {closed && <p className="meta">{competition.cancelled ? 'Соревнование отменено.' : 'Прогнозы доступны для просмотра.'}</p>}
+        {listStatus && <Alert className="notice" data-tone={detail ? 'warning' : 'loading'} role="status">{listStatus}</Alert>}
+        {detail && (detail.status !== 'current' || roster?.status === 'stale') && (
+          <Button variant="default" className="retry" onClick={() => loadDetail(selectedId, true)}>Повторить</Button>
+        )}
+        {(roster?.source || competition.page) && (
+          <p className="meta">
+            <a href={roster?.source ?? competition.page} target="_blank" rel="noreferrer">Официальный источник</a>
+            {roster?.version ? ` · версия ${roster.version}` :
+              roster?.checkedAt && ` · проверено ${new Date(roster.checkedAt).toLocaleDateString('ru-RU')}`}
+          </p>
+        )}
+        {roster?.athletes && roster.athletes.length < 3 && <Alert className="notice" data-tone="warning" role="status">В заявке меньше трёх участников.</Alert>}
+        <Accordion multiple keepMounted key={activeGroup + discipline} variant="separated">
           {sections.map(([id, title]) => {
-            const key = ['isu-predictions', selected.id, discipline, id].join(':');
-            return <Prediction key={key} storageKey={key} title={title} athletes={roster?.athletes}
+            const eventKey = activeGroup === 'senior' && ['finlandia', 'nhk'].includes(selectedId)
+              ? selectedId : selectedId + '~' + activeGroup;
+            const key = ['isu-predictions', eventKey, discipline, id].join(':');
+            return <Prediction key={key} storageKey={key} title={title} athletes={roster?.athletes} closed={closed}
+              isClosed={() => competition.cancelled || (competition.startAt
+                ? Date.parse(competition.startAt) <= Date.now() : competition.start <= todayInMoscow(Date.now()))}
+              recordsEnabled={competition.source === 'isu'} verified={['current', 'preliminary'].includes(roster?.status)}
               onDirtyChange={(id, dirty) => setDirtyKeys(previous => ({ ...previous, [id]: dirty }))} />;
           })}
         </Accordion>
       </> : <>
-        {status && <Alert className="notice" data-tone={entries.status === 'unavailable' ? 'error' : entries.status === 'loading' ? 'loading' : 'warning'} role="status">{status}</Alert>}
-        {retryable && <Button variant="default" className="retry" onClick={loadEntries}>Повторить</Button>}
-        <div className="cards">
-          {events.map(event => {
-            const imported = entries.events?.[event.id];
-            return <Card component="button" type="button" withBorder key={event.id} className="card" onClick={() => { setDiscipline('men'); setSelected(event); }}>
-              <strong>{imported?.title || event.label}</strong>
-              {imported && <span>{imported.city} · {imported.dates}</span>}
-            </Card>;
-          })}
-        </div>
+        <SegmentedControl className="switch" fullWidth aria-label="Раздел соревнований" value={source}
+          data={[{ value: 'isu', label: 'Международные' }, { value: 'ru', label: 'Российские' }]}
+          onChange={setSource} />
+        {catalog && (
+          <Accordion key={source} variant="separated" order={2}>
+            <Accordion.Item value="archive" className="archive">
+              <Accordion.Control>Завершенные соревнования ({archive.length})</Accordion.Control>
+              <Accordion.Panel>
+                {archive.length > 0 ? cards(archive) : <p className="meta">Архивных соревнований нет.</p>}
+              </Accordion.Panel>
+            </Accordion.Item>
+          </Accordion>
+        )}
+        {catalogStatus && <Alert className="notice" data-tone={catalog || catalogFailed ? 'warning' : 'loading'} role="status">{catalogStatus}</Alert>}
+        {catalogStatus && (catalog || catalogFailed) && (
+          <Button variant="default" className="retry" onClick={() => loadCatalog(true)}>Повторить</Button>
+        )}
+        <h2 className="catalog-heading">Предстоящие и текущие</h2>
+        {active.length > 0 ? cards(active) : catalog && !catalogStatus && <p className="meta">Нет предстоящих соревнований.</p>}
       </>}
     </main>
   );
