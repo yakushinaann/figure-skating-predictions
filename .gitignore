@@ -1,0 +1,45 @@
+node_modules/
+dist/
+.isu-cache/
+
+# Локальные архивы
+/Архив/
+*.[zZ][iI][pP]
+
+# Файлы окружения
+.env
+.env.*
+!.env.example
+
+# Служебные файлы macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+__MACOSX/
+.Spotlight-V100/
+.Trashes/
+.fseventsd/
+.VolumeIcon.icns
+
+# Приватные ключи и локальные учётные данные
+*.pem
+*.key
+*.p12
+*.pfx
+*.ppk
+*.jks
+*.keystore
+id_rsa
+id_dsa
+id_ecdsa
+id_ed25519
+credentials.json
+credentials.local.json
+service-account*.json
+secrets.json
+secrets.local.*
+.npmrc
+.netrc
+.aws/
+.ssh/
