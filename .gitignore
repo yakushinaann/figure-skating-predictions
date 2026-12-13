@@ -2,6 +2,11 @@ node_modules/
 dist/
 .isu-cache/
 
+# Локальные фотографии
+/IMG_1799.JPG
+/IMG_1801.JPG
+/IMG_1802.JPG
+
 # Локальные архивы
 /Архив/
 *.[zZ][iI][pP]

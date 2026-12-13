@@ -1,5 +1,7 @@
 # План перехода на Mantine
 
+> Исторический план. Актуальные требования и проверки описаны в [PRD.md](PRD.md), [DESIGN.md](DESIGN.md) и [PLAN-interface-states.md](PLAN-interface-states.md).
+
 **Статус — реализован.**
 
 ## Зависимости

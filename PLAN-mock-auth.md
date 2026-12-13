@@ -1,5 +1,7 @@
 # План обязательного демовхода
 
+> Исторический план. Актуальные требования и проверки описаны в [PRD.md](PRD.md), [DESIGN.md](DESIGN.md) и [PLAN-interface-states.md](PLAN-interface-states.md).
+
 Исторический план ИДЗ1. Для текущего входа через Supabase см. [PRD.md](PRD.md) и [проверку авторизации](PLAN-interface-states.md#проверка-авторизации-supabase).
 
 - При запуске показывать отдельную форму входа, если в `localStorage` отсутствует `isu-mock-session` со значением `"1"`. Автоматический запрос `GET /api/entries` выполнять независимо от экрана.

@@ -74,9 +74,10 @@ export async function russianCatalog(read) {
 }
 
 export async function parseRussianPdf(bytes, url, preliminary) {
-  const pdf = await getDocument({ data: new Uint8Array(bytes), isEvalSupported: false }).promise;
+  const document = getDocument({ data: new Uint8Array(bytes), isEvalSupported: false });
   const groups = new Map();
   try {
+    const pdf = await document.promise;
     if (pdf.numPages > 40) throw new Error('Russian entries PDF too long');
     for (let index = 1; index <= pdf.numPages; index++) {
       const { items } = await (await pdf.getPage(index)).getTextContent();
@@ -109,7 +110,7 @@ export async function parseRussianPdf(bytes, url, preliminary) {
       ...choice, roster: roster(athletes, url, preliminary ? 'preliminary' : 'current'),
     }));
   } finally {
-    await pdf.destroy();
+    await document.destroy();
   }
 }
 

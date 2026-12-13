@@ -1,5 +1,7 @@
 # План добавления прогнозов SB/PB
 
+> Исторический план. Актуальные требования и проверки описаны в [PRD.md](PRD.md), [DESIGN.md](DESIGN.md) и [PLAN-interface-states.md](PLAN-interface-states.md).
+
 Исторический план ИДЗ1. Текущее хранение и сценарии проверки описаны в [ARCHITECTURE.md](ARCHITECTURE.md) и [PLAN-interface-states.md](PLAN-interface-states.md).
 
 В итоговом интерфейсе первоначальный `NativeSelect` для SB/PB заменён на Mantine `SegmentedControl`.
