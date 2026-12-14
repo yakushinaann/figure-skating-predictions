@@ -1,5 +1,4 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { createRoot } from 'react-dom/client';
 import { disciplines } from './events';
 import { supabase } from './supabase';
 import { isAuthRetryableFetchError } from '@supabase/supabase-js';
@@ -530,8 +529,10 @@ function AccountWorkspace({ userId, catalog, catalogFailed, loadCatalog }) {
   );
 }
 
-createRoot(document.getElementById('root')).render(
-  <MantineProvider theme={theme} forceColorScheme="light">
-    <App />
-  </MantineProvider>
-);
+export function PredictionApp() {
+  return (
+    <MantineProvider theme={theme} forceColorScheme="light">
+      <App />
+    </MantineProvider>
+  );
+}

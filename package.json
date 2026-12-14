@@ -6,7 +6,9 @@
     "dev": "vite",
     "build": "vite build",
     "start": "node server/http.js",
-    "test": "node --test"
+    "test": "npm run test:server && npm run test:ui",
+    "test:server": "node --test test/catalog.test.js",
+    "test:ui": "vitest run"
   },
   "dependencies": {
     "@mantine/core": "9.8.1",
@@ -17,5 +19,13 @@
     "react": "^19.1.1",
     "react-dom": "^19.1.1",
     "vite": "^7.1.2"
+  },
+  "devDependencies": {
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/jest-dom": "^8.0.0",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.15",
+    "jsdom": "^31.3.0",
+    "vitest": "^5.1.2"
   }
 }
