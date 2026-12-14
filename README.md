@@ -81,10 +81,18 @@ Vite берёт настройки Supabase из окружения во вре�
 1. В GitHub дождитесь успешного запуска **CI** для текущего коммита `main`. Сделайте проверку **CI** обязательной в правилах защиты ветки. [Workflow CI](.github/workflows/ci.yml)
 2. В Render создайте **Web Service** с тарифом **Free** и средой **Node**, подключив репозиторий через интеграцию GitHub. Выберите ветку `main` и оставьте корневую папку по умолчанию. До первого запуска оставьте в `main` проверенный коммит. [Render Web Services](https://render.com/docs/web-services)
 3. Укажите **Build Command** `npm ci --include=dev && npm test && npm run build`, **Start Command** `npm start` и **Health Check Path** `/`. Версию Node Render прочитает из `.node-version`. В **Environment** задайте `HOST=0.0.0.0`, `VITE_SUPABASE_URL` и `VITE_SUPABASE_PUBLISHABLE_KEY` существующего проекта. `PORT` предоставляет Render. Переменные `VITE_*` доступны браузеру, поэтому секретные ключи и пароли в них не задавайте. [Версия Node на Render](https://render.com/docs/node-version)
-4. В настройках сервиса выберите **Auto-Deploy → After CI Checks Pass**. GitHub Actions запускает установку, тесты и сборку на PR в `main` и на итоговом коммите при каждом push в `main`. Перед проверкой релиза сравните полный SHA активного деплоя в **Render → Deploys** с SHA успешного запуска для push в `main` в **GitHub → Actions**. Для ручного деплоя выбирайте конкретный SHA с успешным CI и после него восстановите режим **After CI Checks Pass**. [Порядок деплоя Render](https://render.com/docs/deploys)
+4. В **Render → Settings** выберите **Auto-Deploy → Off** и дождитесь завершения уже запущенных деплоев. Во время автоматического релиза воздержитесь от ручного деплоя и отката этого сервиса. [Порядок деплоя Render](https://render.com/docs/deploys)
 5. Откройте выданный Render HTTPS-адрес `*.onrender.com`. Проверьте каталог и заявки обоих источников через `/api/entries`, затем войдите под существующим аккаунтом Supabase и проверьте сохранение и восстановление прогноза. Если это основной адрес проекта, укажите его как **Site URL** в настройках Supabase Auth. [Настройки URL Supabase](https://supabase.com/docs/guides/auth/redirect-urls)
 
 Free засыпает после 15 минут без входящих запросов, пробуждение занимает около минуты. На рабочую область выделяется 750 часов работы бесплатных инстансов в месяц, сборки и исходящий трафик учитываются отдельно. Локальные файлы кэша исчезают при засыпании, перезапуске и деплое. При пустом кэше и сбое официального источника проверенная копия недоступна, а прогнозы остаются в Supabase. [Ограничения Render Free](https://render.com/docs/free)
+
+### Автоматический релиз через GitHub Actions
+
+В **GitHub → Settings → Secrets and variables → Actions** проверьте переменную `RENDER_SERVICE_ID` и секреты `RENDER_API_KEY`, `SMOKE_TEST_EMAIL`, `SMOKE_TEST_PASSWORD`. Ключ должен иметь доступ к сервису Render, а почта и пароль должны принадлежать отдельному подтверждённому аккаунту Supabase. Render автоматически задаёт `RENDER_GIT_COMMIT`.
+
+После попадания workflow в `main` откройте **GitHub → Actions → CI** для этого push. После успешного **CI** задача **Deploy and smoke-test Render** ставится в очередь релизов, сверяет SHA с вершиной `main` непосредственно перед запросом, передаёт этот SHA в Render и ждёт `live` у полученного ID деплоя. Если `main` уже продвинулся к моменту сверки, запуск пропускает деплой. Перед smoke-тестом и после него задача проверяет публичный SHA. Тест записывает прогноз под тестовым аккаунтом.
+
+Сравните SHA запуска, SHA деплоя в **Render → Deploys** и поле `sha` в [ответе версии](https://figure-skating-predictions.onrender.com/api/version). Если smoke-тест упадёт, задача завершится ошибкой, а опубликованная сборка останется активной. Исправьте причину и повторите запуск для текущей вершины `main` или отправьте исправление через обычный процесс PR. [Workflow](.github/workflows/ci.yml)
 
 ## Источники данных и кэш
 

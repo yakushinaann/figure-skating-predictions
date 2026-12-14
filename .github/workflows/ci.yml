@@ -33,3 +33,55 @@ jobs:
 
       - name: Build
         run: npm run build
+
+  release:
+    name: Deploy and smoke-test Render
+    needs: ci
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    concurrency:
+      group: render-production
+      cancel-in-progress: false
+      queue: max
+    steps:
+      - name: Check out the tested commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+
+      - name: Deploy the tested SHA and wait for Render
+        id: deploy
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          RENDER_SERVICE_ID: ${{ vars.RENDER_SERVICE_ID }}
+        run: node .github/scripts/render-release.mjs deploy
+
+      - name: Install smoke-test dependencies
+        if: steps.deploy.outputs.deployed == 'true'
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
+      - name: Verify public SHA before smoke test
+        id: version_before
+        if: steps.deploy.outputs.deployed == 'true'
+        run: node .github/scripts/render-release.mjs verify-before
+
+      - name: Smoke-test the public application
+        if: steps.deploy.outputs.deployed == 'true'
+        env:
+          SMOKE_TEST_EMAIL: ${{ secrets.SMOKE_TEST_EMAIL }}
+          SMOKE_TEST_PASSWORD: ${{ secrets.SMOKE_TEST_PASSWORD }}
+        run: npm run test:smoke
+
+      - name: Verify public SHA after smoke test
+        if: ${{ !cancelled() && steps.version_before.outcome == 'success' }}
+        run: node .github/scripts/render-release.mjs verify-after
