@@ -15,7 +15,7 @@ React 19 и Mantine 9 для интерфейса, Vite 7 для разрабо�
 
 ## Локальный запуск
 
-Понадобятся Git, Node.js 24 LTS (24.15.0 или новее в ветке 24.x), npm и проект Supabase.
+Понадобятся Git, Node.js 24.24.0 LTS (версия указана в [.node-version](.node-version)), npm и проект Supabase.
 
 ```bash
 git clone https://github.com/yakushinaann/figure-skating-predictions.git
@@ -50,6 +50,16 @@ npm start
 ```
 
 Vite берёт настройки Supabase из окружения во время сборки и пишет файлы в `dist/`. Node-сервер отдаёт интерфейс и `/api/entries` с одного адреса, по умолчанию [http://127.0.0.1:4173/](http://127.0.0.1:4173/). Адрес и порт задаются переменными `HOST` и `PORT`.
+
+## Развёртывание на Render Free
+
+1. В GitHub дождитесь успешного запуска **CI** для текущего коммита `main`. Сделайте проверку **CI** обязательной в правилах защиты ветки. [Workflow CI](.github/workflows/ci.yml)
+2. В Render создайте **Web Service** с тарифом **Free** и средой **Node**, подключив репозиторий через интеграцию GitHub. Выберите ветку `main` и оставьте корневую папку по умолчанию. До первого запуска оставьте в `main` проверенный коммит. [Render Web Services](https://render.com/docs/web-services)
+3. Укажите **Build Command** `npm ci --include=dev && npm test && npm run build`, **Start Command** `npm start` и **Health Check Path** `/`. Версию Node Render прочитает из `.node-version`. В **Environment** задайте `HOST=0.0.0.0`, `VITE_SUPABASE_URL` и `VITE_SUPABASE_PUBLISHABLE_KEY` существующего проекта. `PORT` предоставляет Render. Переменные `VITE_*` доступны браузеру, поэтому секретные ключи и пароли в них не задавайте. [Версия Node на Render](https://render.com/docs/node-version)
+4. В настройках сервиса выберите **Auto-Deploy → After CI Checks Pass**. GitHub Actions запускает установку, тесты и сборку на PR в `main` и на итоговом коммите при каждом push в `main`. Перед проверкой релиза сравните полный SHA активного деплоя в **Render → Deploys** с SHA успешного запуска для push в `main` в **GitHub → Actions**. Для ручного деплоя выбирайте конкретный SHA с успешным CI и после него восстановите режим **After CI Checks Pass**. [Порядок деплоя Render](https://render.com/docs/deploys)
+5. Откройте выданный Render HTTPS-адрес `*.onrender.com`. Проверьте каталог и заявки обоих источников через `/api/entries`, затем войдите под существующим аккаунтом Supabase и проверьте сохранение и восстановление прогноза. Если это основной адрес проекта, укажите его как **Site URL** в настройках Supabase Auth. [Настройки URL Supabase](https://supabase.com/docs/guides/auth/redirect-urls)
+
+Free засыпает после 15 минут без входящих запросов, пробуждение занимает около минуты. На рабочую область выделяется 750 часов работы бесплатных инстансов в месяц, сборки и исходящий трафик учитываются отдельно. Локальные файлы кэша исчезают при засыпании, перезапуске и деплое. При пустом кэше и сбое официального источника проверенная копия недоступна, а прогнозы остаются в Supabase. [Ограничения Render Free](https://render.com/docs/free)
 
 ## Источники данных и кэш
 
