@@ -48,3 +48,7 @@ secrets.local.*
 .netrc
 .aws/
 .ssh/
+
+# Результаты Playwright
+/test-results/
+/playwright-report/

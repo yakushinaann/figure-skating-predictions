@@ -8,7 +8,8 @@
     "start": "node server/http.js",
     "test": "npm run test:server && npm run test:ui",
     "test:server": "node --test test/catalog.test.js",
-    "test:ui": "vitest run"
+    "test:ui": "vitest run",
+    "test:smoke": "playwright test"
   },
   "dependencies": {
     "@mantine/core": "9.8.1",
@@ -21,6 +22,7 @@
     "vite": "^7.1.2"
   },
   "devDependencies": {
+    "@playwright/test": "1.66.0",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.3.3",
